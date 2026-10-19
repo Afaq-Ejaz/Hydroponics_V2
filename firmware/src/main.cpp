@@ -81,7 +81,20 @@ const float PH_SLOPE = 3.50;           // pH per volt — CALIBRATE ME
 #define PIN_FLOW 19 // Flow sensor pulse output (YF-S201 or similar)/
 
 // Actuators
-#define PIN_RELAY 2 // Relay control (active HIGH) — remote via app
+#define PIN_RELAY 2 // Relay control — remote via app
+
+// ── Relay Polarity ─────────────────────────────────────────────────────
+// Most common relay modules (blue PCB boards) are ACTIVE-LOW:
+//   GPIO HIGH → relay coil de-energised → pump OFF
+//   GPIO LOW  → relay coil energised    → pump ON
+// If your relay is active-HIGH (pump ON when GPIO HIGH), set this to false.
+const bool RELAY_ACTIVE_LOW = true;
+
+/// Set the relay to the desired LOGICAL state (true = pump ON).
+/// Handles active-low / active-high inversion automatically.
+inline void setRelay(bool on) {
+  digitalWrite(PIN_RELAY, (on != RELAY_ACTIVE_LOW) ? HIGH : LOW);
+}
 
 // ── Flow Sensor Configuration ──────────────────────────────────────────
 // Calibration factor: pulses per litre (YF-S201 = 450 pulses/L,
@@ -103,22 +116,18 @@ void IRAM_ATTR flowPulseISR() {
 String RELAY_POLL_URL = String("http://10.9.26.152:8000/devices/") + DEVICE_ID + "/relay-command";
 
 // ── Auto-Pump Configuration ────────────────────────────────────────────
-// The pump can be triggered automatically by TWO conditions:
-//   1. TIMER: Every 120 minutes, pump runs for AUTO_PUMP_DURATION_MS
-//   2. MOISTURE: When soil moisture drops below the threshold
+// Moisture-feedback auto-pump: the pump turns ON when soil moisture drops
+// below MOISTURE_LOW_THRESHOLD and stays ON until it reaches
+// MOISTURE_HIGH_THRESHOLD.  This relies solely on the soil moisture
+// sensor — no timers, no ultrasonic sensor.
 // Manual control from the app always takes priority (override).
 
-const unsigned long AUTO_PUMP_INTERVAL_MS  = 120UL * 60UL * 1000UL; // 120 minutes
-const unsigned long AUTO_PUMP_DURATION_MS  = 45UL * 1000UL;         // run pump for 45 seconds
-const unsigned long AUTO_PUMP_COOLDOWN_MS  = 5UL * 60UL * 1000UL;   // 5-min cooldown between auto runs
-const float         MOISTURE_LOW_THRESHOLD = 30.0;                   // below 30% = soil too dry → pump ON
+const float MOISTURE_LOW_THRESHOLD  = 20.0;  // below 20% = soil too dry → pump ON
+const float MOISTURE_HIGH_THRESHOLD = 70.0;  // at or above 70% = soil wet enough → pump OFF
 
 // Auto-pump state
 bool          autoPumpActive    = false;   // is an auto-pump cycle currently running?
-unsigned long autoPumpStartTime = 0;       // when did the current auto-pump cycle start?
-unsigned long lastAutoPumpEnd   = 0;       // when did the last auto-pump cycle finish?
 bool          manualOverride    = false;   // true when user manually controls from app
-String        autoPumpReason    = "";      // "TIMER" or "MOISTURE" (for Serial logging)
 
 // ── DHT Setup ──────────────────────────────────────────────────────────
 #define DHT_TYPE DHT22
@@ -269,7 +278,7 @@ void pollRelayCommand() {
         manualOverride = true;
         if (!currentRelayState) {
           currentRelayState = true;
-          digitalWrite(PIN_RELAY, HIGH);
+          setRelay(true);
           Serial.println("[Relay] ⚡ MANUAL ON from app");
         } else {
           Serial.println("[Relay] Manual: ON (no change)");
@@ -284,7 +293,7 @@ void pollRelayCommand() {
         if (!autoPumpActive && currentRelayState) {
           // Only turn off if no auto-pump is running
           currentRelayState = false;
-          digitalWrite(PIN_RELAY, LOW);
+          setRelay(false);
           Serial.println("[Relay] ⚡ MANUAL OFF from app");
         } else if (autoPumpActive) {
           Serial.println("[Relay] App says OFF but auto-pump is running — staying ON");
@@ -304,81 +313,57 @@ void pollRelayCommand() {
 }
 
 /**
- * Check if the pump should auto-start based on:
- *   1. TIMER — every 120 minutes
- *   2. MOISTURE — soil moisture below threshold
+ * Moisture-feedback auto-pump control.
  *
- * Auto-pump runs for AUTO_PUMP_DURATION_MS then turns off.
+ * Logic (relies ONLY on the soil moisture sensor):
+ *   • moisture < 20%  → pump turns ON
+ *   • moisture ≥ 70%  → pump turns OFF
+ *   • 20% ≤ moisture < 70% while pump is already running → keep running
+ *
  * Manual app control (manualOverride) always takes priority.
  *
  * @param moisture  Current soil moisture percentage (0-100)
  */
 void checkAutoPump(float moisture) {
-  unsigned long now = millis();
-
   // ── If manual override is active, skip all auto logic ──────────
   if (manualOverride) {
     Serial.println("[AutoPump] Skipped — manual override active");
     return;
   }
 
-  // ── If auto-pump is currently running, check if duration elapsed ─
+  // ── Guard: skip if moisture reading is invalid ─────────────────
+  if (isnan(moisture) || moisture < 0) {
+    Serial.println("[AutoPump] Skipped — invalid moisture reading");
+    return;
+  }
+
+  // ── Auto-pump is currently running ─────────────────────────────
   if (autoPumpActive) {
-    if (now - autoPumpStartTime >= AUTO_PUMP_DURATION_MS) {
-      // Auto-pump duration finished → turn off
+    if (moisture >= MOISTURE_HIGH_THRESHOLD) {
+      // Target moisture reached → turn pump OFF
       autoPumpActive = false;
       currentRelayState = false;
-      lastAutoPumpEnd = now;
-      digitalWrite(PIN_RELAY, LOW);
-      Serial.printf("[AutoPump] ✅ Finished (%s cycle) — pump OFF\n",
-                    autoPumpReason.c_str());
+      setRelay(false);
+      Serial.printf("[AutoPump] ✅ Target reached (%.1f%% >= %.1f%%) — pump OFF\n",
+                    moisture, MOISTURE_HIGH_THRESHOLD);
     } else {
-      unsigned long remaining = (AUTO_PUMP_DURATION_MS - (now - autoPumpStartTime)) / 1000;
-      Serial.printf("[AutoPump] Running (%s) — %lu seconds remaining\n",
-                    autoPumpReason.c_str(), remaining);
+      // Still below target → keep pumping
+      Serial.printf("[AutoPump] Running — moisture %.1f%% (target %.1f%%)\n",
+                    moisture, MOISTURE_HIGH_THRESHOLD);
     }
     return;
   }
 
-  // ── Cooldown check — don't re-trigger too soon ─────────────────
-  if (lastAutoPumpEnd > 0 && (now - lastAutoPumpEnd < AUTO_PUMP_COOLDOWN_MS)) {
-    unsigned long cooldownLeft = (AUTO_PUMP_COOLDOWN_MS - (now - lastAutoPumpEnd)) / 1000;
-    Serial.printf("[AutoPump] Cooldown — %lu seconds until next auto-pump allowed\n",
-                  cooldownLeft);
-    return;
-  }
-
-  // ── Condition 1: TIMER — every 120 minutes ─────────────────────
-  // On first boot, lastAutoPumpEnd == 0, so the timer starts from boot
-  bool timerTrigger = false;
-  if (lastAutoPumpEnd == 0) {
-    // First run: trigger after AUTO_PUMP_INTERVAL_MS from boot
-    timerTrigger = (now >= AUTO_PUMP_INTERVAL_MS);
-  } else {
-    timerTrigger = (now - lastAutoPumpEnd >= AUTO_PUMP_INTERVAL_MS);
-  }
-
-  // ── Condition 2: MOISTURE — soil too dry ────────────────────────
-  bool moistureTrigger = (!isnan(moisture) && moisture >= 0 && moisture < MOISTURE_LOW_THRESHOLD);
-
-  // ── Activate auto-pump if either condition is true ─────────────
-  if (timerTrigger || moistureTrigger) {
+  // ── Auto-pump is NOT running — check if we should start ────────
+  if (moisture < MOISTURE_LOW_THRESHOLD) {
     autoPumpActive = true;
-    autoPumpStartTime = now;
     currentRelayState = true;
-    digitalWrite(PIN_RELAY, HIGH);
-
-    if (moistureTrigger) {
-      autoPumpReason = "MOISTURE";
-      Serial.printf("[AutoPump] ⚡ TRIGGERED by low moisture (%.1f%% < %.1f%%) — pump ON for %lu sec\n",
-                    moisture, MOISTURE_LOW_THRESHOLD, AUTO_PUMP_DURATION_MS / 1000);
-    } else {
-      autoPumpReason = "TIMER";
-      Serial.printf("[AutoPump] ⚡ TRIGGERED by 120-min timer — pump ON for %lu sec\n",
-                    AUTO_PUMP_DURATION_MS / 1000);
-    }
+    setRelay(true);
+    Serial.printf("[AutoPump] ⚡ TRIGGERED — moisture %.1f%% < %.1f%% — pump ON (target %.1f%%)\n",
+                  moisture, MOISTURE_LOW_THRESHOLD, MOISTURE_HIGH_THRESHOLD);
   } else {
-    Serial.println("[AutoPump] Idle — no trigger conditions met");
+    Serial.printf("[AutoPump] Idle — moisture %.1f%% (threshold %.1f%%)\n",
+                  moisture, MOISTURE_LOW_THRESHOLD);
   }
 }
 
@@ -549,7 +534,7 @@ void setup() {
   pinMode(PIN_FLOW, INPUT_PULLUP); // Flow sensor open-collector output
 
   // Default relay OFF
-  digitalWrite(PIN_RELAY, LOW);
+  setRelay(false);
 
   // ── Initialise Flow Sensor Interrupt ───────────────────────────
   // Count rising edges from the flow sensor's Hall-effect output
@@ -616,7 +601,7 @@ void loop() {
 
   Serial.printf("  Flow Rate    : %.2f L/min\n", flowRate);
   Serial.printf("  Relay        : %s\n", currentRelayState ? "ON" : "OFF");
-  Serial.printf("  Auto-Pump    : %s\n", autoPumpActive ? autoPumpReason.c_str() : "IDLE");
+  Serial.printf("  Auto-Pump    : %s\n", autoPumpActive ? "ACTIVE (moisture)" : "IDLE");
   Serial.printf("  Manual Override: %s\n", manualOverride ? "YES" : "NO");
 
   Serial.println();

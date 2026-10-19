@@ -33,8 +33,6 @@ from src.schemas import (
     HealthResponse,
     HourlyAggregationResponse,
     IngestionResponse,
-    RelayStateRequest,
-    RelayStateResponse,
     SensorPayload,
 )
 from src.security import authenticate_device
@@ -532,67 +530,5 @@ def get_hourly_telemetry(system_id: str, limit: int = 24):
     return response.data
 
 
-# ── Remote Relay Control ────────────────────────────────────────────────
 
 
-_in_memory_relay_states: dict[str, bool] = {}
-
-
-@app.get(
-    "/devices/{device_id}/relay-state",
-    response_model=RelayStateResponse,
-    tags=["Devices"],
-    summary="Get current relay state for a device",
-)
-async def get_relay_state(
-    device_id: str,
-    db: Client = Depends(get_db),
-) -> RelayStateResponse:
-    """Read the desired or active relay state for the device."""
-    try:
-        response = db.table("devices").select("relay_state").eq("id", device_id).execute()
-        if response.data and "relay_state" in response.data[0]:
-            return RelayStateResponse(
-                device_id=device_id,
-                relay_on=bool(response.data[0]["relay_state"]),
-            )
-    except Exception as exc:
-        logger.warning(
-            "DB relay_state read failed for %s (column may need migration): %s",
-            device_id,
-            exc,
-        )
-
-    # Fallback in-memory state
-    return RelayStateResponse(
-        device_id=device_id,
-        relay_on=_in_memory_relay_states.get(device_id, False),
-    )
-
-
-@app.put(
-    "/devices/{device_id}/relay-state",
-    response_model=RelayStateResponse,
-    tags=["Devices"],
-    summary="Set desired relay state for a device",
-)
-async def set_relay_state(
-    device_id: str,
-    body: RelayStateRequest,
-    db: Client = Depends(get_db),
-) -> RelayStateResponse:
-    """Set the relay ON or OFF for remote actuators (pump, lights, valve)."""
-    relay_on = body.relay_on
-    _in_memory_relay_states[device_id] = relay_on
-
-    try:
-        db.table("devices").update({"relay_state": relay_on}).eq("id", device_id).execute()
-    except Exception as exc:
-        logger.warning(
-            "DB relay_state update failed for %s (column may need migration): %s",
-            device_id,
-            exc,
-        )
-
-    logger.info("Device %s relay state updated to: %s", device_id, "ON" if relay_on else "OFF")
-    return RelayStateResponse(device_id=device_id, relay_on=relay_on)
