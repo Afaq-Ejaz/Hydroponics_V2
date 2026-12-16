@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../core/config/app_config.dart';
+import '../../../core/network/backend_headers.dart';
+import '../../../core/providers/supabase_providers.dart';
 import '../../system/providers/system_provider.dart';
 
 /// Provider managing the active relay (pump/actuator) state for the primary device.
@@ -25,7 +27,9 @@ class RelayStateNotifier extends AutoDisposeAsyncNotifier<bool> {
       final url = Uri.parse(
         '${AppConfig.backendBaseUrl}/devices/$deviceId/relay-state',
       );
-      final response = await http.get(url).timeout(AppConfig.httpTimeout);
+      final response = await http
+          .get(url, headers: await backendHeaders(ref.read(supabaseClientProvider)))
+          .timeout(AppConfig.httpTimeout);
 
       if (response.statusCode == 200) {
         final json = jsonDecode(response.body) as Map<String, dynamic>;
@@ -53,7 +57,7 @@ class RelayStateNotifier extends AutoDisposeAsyncNotifier<bool> {
       final response = await http
           .put(
             url,
-            headers: {'Content-Type': 'application/json'},
+            headers: await backendHeaders(ref.read(supabaseClientProvider)),
             body: jsonEncode({'relay_on': desiredState}),
           )
           .timeout(AppConfig.httpTimeout);

@@ -14,9 +14,9 @@ class AppConfig {
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZpamt1anR3Ym90cWNub3Zpb2RkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg3NzQxMDIsImV4cCI6MjEwNDM1MDEwMn0.QEgIkflqqrx6rxe-jwZ88de458TyoJD3FmA8aj1ND34';
 
   // ── FastAPI Backend ───────────────────────────────────────────────────
-  /// Base URL for REST API calls. When debugging on a physical device,
-  /// this must be the LAN IP of the machine running the backend.
-  static const String backendBaseUrl = 'http://10.9.26.152:8000';
+  /// Cloud backend: https, no trailing slash. SET THIS after hosting,
+  /// before building the APK.
+  static const String backendBaseUrl = 'https://your-backend.example.com';
 
   // ── Timeouts ──────────────────────────────────────────────────────────
   static const Duration httpTimeout = Duration(seconds: 15);

@@ -17,7 +17,7 @@ from src.database import get_supabase_client
 from src.main import app
 from src.services.watchdog_service import check_device_heartbeats
 
-client = TestClient(app)
+client = TestClient(app, headers={"Authorization": "Bearer member-token"})
 
 VALID_DEVICE_ID = "ESP32_01"
 

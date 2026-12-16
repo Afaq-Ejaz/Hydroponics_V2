@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/network/backend_headers.dart';
+import '../../../core/providers/supabase_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../system/providers/system_provider.dart';
 
@@ -45,7 +47,9 @@ final pumpHistoryProvider =
   );
 
   try {
-    final response = await http.get(url).timeout(AppConfig.httpTimeout);
+    final response = await http
+        .get(url, headers: await backendHeaders(ref.read(supabaseClientProvider)))
+        .timeout(AppConfig.httpTimeout);
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final events = (data['events'] as List<dynamic>?) ?? [];

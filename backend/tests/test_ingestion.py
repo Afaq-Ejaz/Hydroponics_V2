@@ -5,7 +5,7 @@ from src.main import app
 client = TestClient(app)
 
 VALID_DEVICE_ID = "ESP32_01"
-VALID_API_KEY = "dev_secret_key_abc123"
+VALID_API_KEY = "test-device-key"
 INVALID_API_KEY = "wrong_secret_key_999"
 
 

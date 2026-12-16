@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../core/config/app_config.dart';
+import '../../../core/network/backend_headers.dart';
+import '../../../core/providers/supabase_providers.dart';
 import '../../system/providers/system_provider.dart';
 import '../models/hourly_telemetry.dart';
 
@@ -53,7 +55,9 @@ final hourlyTelemetryProvider =
   );
 
   try {
-    final response = await http.get(url).timeout(AppConfig.httpTimeout);
+    final response = await http
+        .get(url, headers: await backendHeaders(ref.read(supabaseClientProvider)))
+        .timeout(AppConfig.httpTimeout);
 
     if (response.statusCode == 200) {
       final list = jsonDecode(response.body) as List<dynamic>;

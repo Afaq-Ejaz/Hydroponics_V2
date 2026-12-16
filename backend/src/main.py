@@ -35,7 +35,13 @@ from src.schemas import (
     IngestionResponse,
     SensorPayload,
 )
-from src.security import authenticate_device
+from src.security import (
+    authenticate_device,
+    check_system_access,
+    require_device_member,
+    require_system_member,
+    require_user,
+)
 from src.services.alert_service import evaluate_alerts
 from src.services.watchdog_service import check_device_heartbeats
 
@@ -221,6 +227,7 @@ async def ingest_reading(
 async def acknowledge_alert(
     alert_id: UUID,
     body: AlertAcknowledgeRequest | None = None,
+    user_id: str = Depends(require_user),
     db: Client = Depends(get_db),
 ) -> AlertResponse:
     """Mark an alert as acknowledged.
@@ -237,6 +244,7 @@ async def acknowledge_alert(
         )
 
     alert = response.data[0]
+    check_system_access(user_id, alert["system_id"])
 
     # 2. Already acknowledged – return as-is
     if alert.get("is_acknowledged"):
@@ -246,9 +254,9 @@ async def acknowledge_alert(
     update_data: dict = {
         "is_acknowledged": True,
         "acknowledged_at": datetime.now(timezone.utc).isoformat(),
+        # Taken from the verified login, not from the request body.
+        "acknowledged_by": user_id,
     }
-    if body and body.acknowledged_by is not None:
-        update_data["acknowledged_by"] = str(body.acknowledged_by)
 
     updated = (
         db.table("alerts")
@@ -265,6 +273,7 @@ async def acknowledge_alert(
 
 @app.get(
     "/devices/{device_id}/status",
+    dependencies=[Depends(require_device_member)],
     response_model=DeviceStatusResponse,
     responses={
         404: {"model": ErrorResponse, "description": "Device not found"},
@@ -330,6 +339,7 @@ def _parse_datetime(value: str | datetime) -> datetime:
 
 @app.get(
     "/devices/{device_id}/relay-state",
+    dependencies=[Depends(require_device_member)],
     tags=["Devices"],
     summary="Get current relay state for a device",
 )
@@ -350,6 +360,7 @@ async def get_relay_state(
 
 @app.put(
     "/devices/{device_id}/relay-state",
+    dependencies=[Depends(require_device_member)],
     tags=["Devices"],
     summary="Set relay state for a device (from Flutter app)",
 )
@@ -396,21 +407,24 @@ async def set_relay_state(
 )
 async def get_relay_command(
     device_id: str,
-    db: Client = Depends(get_db),
+    device: dict = Depends(authenticate_device),
 ):
     """Minimal endpoint the ESP32 calls every 30s to check relay state.
 
     Returns ``{ "relay_on": true/false }`` with no extra fields for
     fast parsing on the microcontroller.
     """
-    response = db.table("devices").select("relay_state").eq("id", device_id).execute()
-    if not response.data:
-        return {"relay_on": False}
-    return {"relay_on": response.data[0].get("relay_state", False)}
+    if device["id"] != device_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API key belongs to a different device",
+        )
+    return {"relay_on": device.get("relay_state", False)}
 
 
 @app.get(
     "/devices/{device_id}/pump-history",
+    dependencies=[Depends(require_device_member)],
     tags=["Devices"],
     summary="Get pump ON/OFF event history",
 )
@@ -440,6 +454,7 @@ async def get_pump_history(
 
 @app.get(
     "/alerts",
+    dependencies=[Depends(require_system_member)],
     response_model=AlertListResponse,
     tags=["Alerts"],
     summary="List and filter alerts",
@@ -477,6 +492,7 @@ def get_alerts(
 )
 async def acknowledge_all_alerts(
     body: dict,
+    user_id: str = Depends(require_user),
     db: Client = Depends(get_db),
 ):
     """Batch-acknowledge every unacknowledged alert for the given system.
@@ -490,6 +506,14 @@ async def acknowledge_all_alerts(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="system_id is required",
         )
+    try:
+        system_id = str(UUID(str(system_id)))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="system_id must be a UUID",
+        ) from exc
+    check_system_access(user_id, system_id)
 
     now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -512,6 +536,7 @@ async def acknowledge_all_alerts(
 
 @app.get(
     "/systems/{system_id}/telemetry/hourly",
+    dependencies=[Depends(require_system_member)],
     response_model=list[HourlyAggregationResponse],
     tags=["Telemetry"],
     summary="Hourly-averaged sensor telemetry",

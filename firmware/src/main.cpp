@@ -39,18 +39,22 @@
 #include <DHT.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
+
+#include "secrets.h"
 
 // ═══════════════════════════════════════════════════════════════════════
 //  CONFIGURATION — Edit these values for your setup
 // ═══════════════════════════════════════════════════════════════════════
 
-// ── Wi-Fi ──────────────────────────────────────────────────────────────
-const char *WIFI_SSID = "UCP";
-const char *WIFI_PASSWORD = "Ucp@987987";
+// ── Credentials ────────────────────────────────────────────────────────
+// WIFI_SSID, WIFI_PASSWORD and API_KEY live in secrets.h (gitignored).
+// First time: copy secrets.example.h to secrets.h and fill it in.
 
 // ── Backend API ────────────────────────────────────────────────────────
-const char *BACKEND_URL = "http://10.9.26.152:8000/ingest";
-const char *API_KEY = "dev_secret_key_abc123";
+// Cloud backend: https, no trailing slash. SET THIS after hosting.
+#define BACKEND_BASE "https://your-backend.example.com"
+const char *BACKEND_URL = BACKEND_BASE "/ingest";
 const char *DEVICE_ID = "ESP32_01";
 
 // ── Timing ─────────────────────────────────────────────────────────────
@@ -113,7 +117,7 @@ void IRAM_ATTR flowPulseISR() {
 // ── Relay Polling URL ──────────────────────────────────────────────────
 // The ESP32 polls this endpoint every cycle to check if the user
 // toggled the pump on/off from the Flutter app.
-String RELAY_POLL_URL = String("http://10.9.26.152:8000/devices/") + DEVICE_ID + "/relay-command";
+String RELAY_POLL_URL = String(BACKEND_BASE "/devices/") + DEVICE_ID + "/relay-command";
 
 // ── Auto-Pump Configuration ────────────────────────────────────────────
 // Moisture-feedback auto-pump: the pump turns ON when soil moisture drops
@@ -259,8 +263,12 @@ void pollRelayCommand() {
     return;
   }
 
+  WiFiClientSecure client;
+  // Encrypted, but the server certificate is not verified (no CA upkeep).
+  client.setInsecure();
   HTTPClient http;
-  http.begin(RELAY_POLL_URL);
+  http.begin(client, RELAY_POLL_URL);
+  http.addHeader("X-API-Key", API_KEY);
   http.setTimeout(5000);
 
   int httpCode = http.GET();
@@ -408,8 +416,11 @@ bool sendToBackend(const String &jsonPayload) {
     return false;
   }
 
+  WiFiClientSecure client;
+  // Encrypted, but the server certificate is not verified (no CA upkeep).
+  client.setInsecure();
   HTTPClient http;
-  http.begin(BACKEND_URL);
+  http.begin(client, BACKEND_URL);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-API-Key", API_KEY);
   http.setTimeout(10000); // 10 second timeout

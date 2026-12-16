@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from src.database import get_supabase_client
 from src.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"Authorization": "Bearer member-token"})
 
 VALID_DEVICE_ID = "ESP32_01"
 
@@ -130,10 +130,8 @@ def test_get_alerts_missing_system_id():
 
 
 def test_get_hourly_telemetry_empty():
-    """Querying hourly telemetry for a non-existent system should return
-    an empty list with HTTP 200.
-    """
-    fake_system_id = str(uuid.uuid4())
-    resp = client.get(f"/systems/{fake_system_id}/telemetry/hourly")
+    """A system without telemetry should return an empty list with HTTP 200."""
+    system_id = _get_device_system_id(VALID_DEVICE_ID)
+    resp = client.get(f"/systems/{system_id}/telemetry/hourly")
     assert resp.status_code == 200
     assert resp.json() == []

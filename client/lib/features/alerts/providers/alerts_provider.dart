@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../core/config/app_config.dart';
+import '../../../core/network/backend_headers.dart';
 import '../../../core/providers/supabase_providers.dart';
 import '../../system/providers/system_provider.dart';
 import '../models/system_alert.dart';
@@ -89,7 +90,9 @@ class AlertsNotifier extends AutoDisposeAsyncNotifier<List<SystemAlert>> {
       final url = Uri.parse(
         '${AppConfig.backendBaseUrl}/alerts?system_id=$systemId&limit=100',
       );
-      final response = await http.get(url).timeout(AppConfig.httpTimeout);
+      final response = await http
+          .get(url, headers: await backendHeaders(ref.read(supabaseClientProvider)))
+          .timeout(AppConfig.httpTimeout);
 
       if (response.statusCode == 200) {
         final json = jsonDecode(response.body) as Map<String, dynamic>;
@@ -155,7 +158,7 @@ class AlertsNotifier extends AutoDisposeAsyncNotifier<List<SystemAlert>> {
       );
       final response = await http.patch(
         url,
-        headers: {'Content-Type': 'application/json'},
+        headers: await backendHeaders(ref.read(supabaseClientProvider)),
         body: jsonEncode(ackPayload),
       ).timeout(AppConfig.httpTimeout);
 
@@ -204,7 +207,7 @@ class AlertsNotifier extends AutoDisposeAsyncNotifier<List<SystemAlert>> {
       );
       final response = await http.post(
         url,
-        headers: {'Content-Type': 'application/json'},
+        headers: await backendHeaders(ref.read(supabaseClientProvider)),
         body: jsonEncode({'system_id': systemId}),
       ).timeout(AppConfig.httpTimeout);
 
